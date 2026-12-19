@@ -1,86 +1,79 @@
 package com.example.scanner.data.repository
 
+import android.content.Context
+import androidx.core.content.edit
+import com.example.scanner.data.model.ScanProcess
 import com.example.scanner.data.model.ScannedItem
 import com.example.scanner.data.source.DatabaseConnector
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import javax.inject.Inject
+import com.example.scanner.data.source.SubmitResult
+import java.util.UUID
 
 /**
- * Repository for handling synchronization.
+ * Repository for submitting scan processes to the ERP.
  */
-class SyncRepository @Inject constructor(
-    private val databaseConnector: DatabaseConnector
+class SyncRepository(
+    private val databaseConnector: DatabaseConnector,
+    context: Context
 ) {
-    private val sqlDateFormatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.GERMANY)
+    /**
+     * Submission ids per local process. Kept in SharedPreferences rather than in Room:
+     * the Room database uses destructive migrations, and a schema change would wipe
+     * unsent scans.
+     */
+    private val submissionIds = context.getSharedPreferences("scan_submissions", Context.MODE_PRIVATE)
 
     /**
-     * Submits a scanned item to the remote database.
-     * Throws an Exception if the direct connection fails.
+     * Submits all items of a process at once - all or nothing.
+     *
+     * The same submission id is reused until the process was accepted, so a retry after a
+     * lost response is recognised by the ERP API and not booked twice.
+     *
+     * @throws Exception if the ERP did not store the process.
      */
-    suspend fun submitScannedItem(item: ScannedItem, employeeId: String) {
-        val sql = generateInsertSql(item, employeeId)
-        val success = databaseConnector.executeQuery(sql)
-        
-        if (!success) {
-            throw Exception("Fehler beim Einfügen in Datenbank")
+    suspend fun submitProcess(
+        process: ScanProcess,
+        items: List<ScannedItem>
+    ): SubmitResult {
+        val submissionId = submissionIdFor(process)
+        val result = databaseConnector.submitScans(submissionId, items, process.employeeId)
+
+        // A retry of a submission the ERP already has, but with a different number of
+        // entries: the process was changed after the first attempt. Don't drop the local
+        // data silently - the user has to check what is in the ERP.
+        if (result.alreadyAccepted && result.count != items.size) {
+            throw Exception(
+                "Dieser Vorgang wurde bereits mit ${result.count} Einträgen übertragen, " +
+                    "lokal sind es jetzt ${items.size}. Bitte in der Scanliste im ERP prüfen."
+            )
         }
+
+        return result
+    }
+
+    /** Call whenever the process is deleted locally (submitted or discarded). */
+    fun forgetSubmission(process: ScanProcess) {
+        submissionIds.edit { remove(keyFor(process)) }
     }
 
     /**
-     * Helper to retry sync logic if needed, but no offline logs anymore.
-     * Kept for interface compatibility or can be removed if unused.
-     * Currently simply returns 0 as no logs are processed.
+     * Keyed by id AND creation time: local ids start again at 1 after the Room database
+     * was recreated, and a new process must never inherit an old submission id.
+     */
+    private fun keyFor(process: ScanProcess) = "${process.id}_${process.createdAt.time}"
+
+    private fun submissionIdFor(process: ScanProcess): String {
+        val key = keyFor(process)
+        submissionIds.getString(key, null)?.let { return it }
+
+        val id = UUID.randomUUID().toString()
+        submissionIds.edit(commit = true) { putString(key, id) }
+        return id
+    }
+
+    /**
+     * Kept for the settings screen; there are no offline logs anymore.
      */
     suspend fun uploadOfflineLogs(): Int {
         return 0
-    }
-
-    private fun generateInsertSql(item: ScannedItem, employeeId: String): String {
-        val tableName = "ERP_WaWi_Scans_New"
-        
-        val articleId = item.articleId?.let { "'$it'" } ?: "NULL"
-        val materialId = item.materialId?.let { "'$it'" } ?: "NULL"
-        val itemType = if (item.articleId != null) "Article" else "Material"
-        val warehouseId = "'${item.warehouseId}'"
-        val bookingReasonId = "'${item.bookingReasonId}'"
-        val batchStr = item.batchNumber?.let { "'$it'" } ?: "NULL"
-        val mhdFormatted = item.bestBeforeDate?.let { "'${sqlDateFormatter.format(it)}'" } ?: "NULL"
-        val quantity = item.quantity
-        val scannedAt = sqlDateFormatter.format(item.scannedAt)
-        val now = sqlDateFormatter.format(Date())
-
-        return """
-            INSERT INTO $tableName (
-                ArtikelNr, 
-                MaterialNr, 
-                Typ, 
-                PersonalNr, 
-                LagerID, 
-                BuchungsgrundID, 
-                Charge, 
-                MHD, 
-                Menge,
-                Inhaltsmenge,
-                GebuchtAm,
-                Timestamp,
-                SyncTimestamp
-            ) VALUES (
-                $articleId,
-                $materialId,
-                '$itemType',
-                '$employeeId',
-                $warehouseId,
-                $bookingReasonId,
-                $batchStr,
-                $mhdFormatted,
-                $quantity,
-                NULL,
-                NULL,
-                '$scannedAt',
-                '$now'
-            )
-        """.trimIndent()
     }
 }

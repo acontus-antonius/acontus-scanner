@@ -3,6 +3,9 @@ package com.example.scanner.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.scanner.data.repository.SyncRepository
+import com.example.scanner.data.source.ConnectionConfig
+import com.example.scanner.data.source.ConnectionMode
+import com.example.scanner.data.source.ConnectionSettings
 import com.example.scanner.data.sync.MasterDataSynchronizer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,11 +20,44 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val masterDataSynchronizer: MasterDataSynchronizer,
-    private val syncRepository: SyncRepository
+    private val syncRepository: SyncRepository,
+    private val connectionSettings: ConnectionSettings
 ) : ViewModel() {
 
     // Directly use the StateFlow from MasterDataSynchronizer
     val lastSyncTimestamp: StateFlow<Long> = masterDataSynchronizer.lastSyncTimestampFlow
+
+    val connectionConfig: StateFlow<ConnectionConfig> = connectionSettings.config
+
+    /**
+     * Saves the connection and immediately reloads the master data through it - that is
+     * the connection test. If it fails, the old cache stays and the error is shown.
+     */
+    fun onSaveConnection(config: ConnectionConfig) {
+        if (config.mode == ConnectionMode.API && !config.isApiConfigured) {
+            viewModelScope.launch {
+                _uiEvent.emit(SettingsUiEvent.ShowError("Bitte Server-Adresse und Geräteschlüssel eingeben."))
+            }
+            return
+        }
+
+        connectionSettings.save(config)
+
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                masterDataSynchronizer.performSync()
+                val target = if (config.mode == ConnectionMode.API) "ERP-API" else "Datenbank"
+                _uiEvent.emit(SettingsUiEvent.ShowMessage("Verbindung gespeichert, Stammdaten über $target geladen."))
+            } catch (e: Exception) {
+                _uiEvent.emit(
+                    SettingsUiEvent.ShowError("Verbindung gespeichert, aber Test fehlgeschlagen: ${e.message}")
+                )
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
 
     private val _uiEvent = MutableSharedFlow<SettingsUiEvent>()
     val uiEvent: SharedFlow<SettingsUiEvent> = _uiEvent.asSharedFlow()

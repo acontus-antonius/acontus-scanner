@@ -6,11 +6,13 @@ import com.example.scanner.data.model.Article
 import com.example.scanner.data.model.BookingReason
 import com.example.scanner.data.model.Employee
 import com.example.scanner.data.model.Material
+import com.example.scanner.data.model.ScannedItem
 import com.example.scanner.data.model.Warehouse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.sql.Timestamp
 import javax.inject.Inject
 
 class DatabaseConnectorImpl @Inject constructor() : DatabaseConnector {
@@ -42,22 +44,63 @@ class DatabaseConnectorImpl @Inject constructor() : DatabaseConnector {
             }
         } catch (e: Exception) {
             Log.e("DatabaseConnector", "Error executing query: $query", e)
+            // Rethrow so the sync fails and the existing cache is kept,
+            // instead of replacing it with an empty result.
+            throw e
         }
         return@withContext resultList
     }
 
-    override suspend fun executeQuery(sql: String): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Legacy path: inserts straight into ERP_WaWi_Scans_New, same columns and values as
+     * before. All items of a process go in one transaction (no partial submissions).
+     * [submissionId] is not used here - the table has no column for it.
+     */
+    override suspend fun submitScans(
+        submissionId: String,
+        items: List<ScannedItem>,
+        employeeId: String
+    ): SubmitResult = withContext(Dispatchers.IO) {
+        val sql = """
+            INSERT INTO ERP_WaWi_Scans_New (
+                ArtikelNr, MaterialNr, Typ, PersonalNr, LagerID, BuchungsgrundID,
+                Charge, MHD, Menge, Inhaltsmenge, GebuchtAm, Timestamp, SyncTimestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+        """.trimIndent()
+
         try {
             DriverManager.getConnection(dbUrl, user, password).use { connection ->
-                connection.createStatement().use { statement ->
-                    statement.executeUpdate(sql)
-                    return@withContext true
+                connection.autoCommit = false
+                try {
+                    val now = Timestamp(System.currentTimeMillis())
+                    connection.prepareStatement(sql).use { statement ->
+                        for (item in items) {
+                            statement.setString(1, item.articleId)
+                            statement.setString(2, item.materialId)
+                            statement.setString(3, if (item.articleId != null) "Article" else "Material")
+                            statement.setString(4, employeeId)
+                            statement.setString(5, item.warehouseId)
+                            statement.setString(6, item.bookingReasonId)
+                            statement.setString(7, item.batchNumber)
+                            statement.setTimestamp(8, item.bestBeforeDate?.let { Timestamp(it.time) })
+                            statement.setInt(9, item.quantity)
+                            statement.setTimestamp(10, Timestamp(item.scannedAt.time))
+                            statement.setTimestamp(11, now)
+                            statement.addBatch()
+                        }
+                        statement.executeBatch()
+                    }
+                    connection.commit()
+                } catch (e: Exception) {
+                    connection.rollback()
+                    throw e
                 }
             }
         } catch (e: Exception) {
-            Log.e("DatabaseConnector", "Error executing update: $sql", e)
-            return@withContext false
+            Log.e("DatabaseConnector", "Error inserting ${items.size} scans", e)
+            throw Exception("Fehler beim Einfügen in Datenbank: ${e.message}", e)
         }
+        SubmitResult(count = items.size, alreadyAccepted = false)
     }
 
     override suspend fun fetchWarehouses(): List<Warehouse> {

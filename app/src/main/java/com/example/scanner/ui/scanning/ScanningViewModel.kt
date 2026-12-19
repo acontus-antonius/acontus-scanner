@@ -514,6 +514,7 @@ class ScanningViewModel @Inject constructor(
         if (currentState is ScanningUiState.Success) {
             viewModelScope.launch {
                 scanRepository.deleteProcess(currentState.process)
+                syncRepository.forgetSubmission(currentState.process)
                 _uiState.value = ScanningUiState.NoProcess()
             }
         }
@@ -540,17 +541,17 @@ class ScanningViewModel @Inject constructor(
             _uiState.value = currentState.copy(isSubmitting = true, submitError = null)
             
             try {
-                // Submit items using SyncRepository
+                // Submit the whole process at once - all or nothing. On failure nothing is
+                // deleted locally and the user can simply retry.
                 val itemsToSubmit = currentState.rawScannedItems.toList()
-                for (item in itemsToSubmit) {
-                    syncRepository.submitScannedItem(item, currentState.process.employeeId)
-                    // If successful, delete locally
-                    scanRepository.deleteScannedItems(listOf(item))
-                }
-                
-                // Process submitted successfully (or logged for offline), delete local process
+                val result = syncRepository.submitProcess(currentState.process, itemsToSubmit)
+
                 scanRepository.deleteProcess(currentState.process)
-                _uiState.value = ScanningUiState.NoProcess("Daten erfolgreich gesendet!")
+                syncRepository.forgetSubmission(currentState.process)
+                _uiState.value = ScanningUiState.NoProcess(
+                    if (result.alreadyAccepted) "Daten waren bereits übertragen."
+                    else "Daten erfolgreich gesendet!"
+                )
                 
             } catch (e: Exception) {
                 Log.e("ScanningViewModel", "Error submitting process", e)

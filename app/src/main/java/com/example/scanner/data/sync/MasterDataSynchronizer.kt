@@ -54,12 +54,14 @@ class MasterDataSynchronizer @Inject constructor(
 
     suspend fun performSync() = withContext(Dispatchers.IO) {
         try {
-            // 1. Fetch from Remote ERP Database via MSSQL JDBC
-            val warehouses = databaseConnector.fetchWarehouses()
-            val bookingReasons = databaseConnector.fetchBookingReasons()
-            val articles = databaseConnector.fetchArticles()
-            val materials = databaseConnector.fetchMaterials()
-            val employees = databaseConnector.fetchEmployees()
+            // 1. Fetch from the ERP (direct DB or API, see ConnectionSettings).
+            //    Throws if the ERP is unreachable, so the existing cache is kept.
+            val masterData = databaseConnector.fetchMasterData()
+            val warehouses = masterData.warehouses
+            val bookingReasons = masterData.bookingReasons
+            val articles = masterData.articles
+            val materials = masterData.materials
+            val employees = masterData.employees
 
             // 2. Clear local cache
             clearAllData()

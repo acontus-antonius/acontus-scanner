@@ -5,10 +5,12 @@ import com.example.scanner.data.local.dao.ScannedItemDao
 import com.example.scanner.data.repository.ScanRepository
 import com.example.scanner.data.repository.SyncRepository
 import com.example.scanner.data.source.DatabaseConnector
-import com.example.scanner.data.source.DatabaseConnectorImpl
+import android.content.Context
+import com.example.scanner.data.source.SwitchingDatabaseConnector
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -16,10 +18,11 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object RepositoryModule {
 
+    /** Direct DB or ERP API, depending on the connection settings. */
     @Provides
     @Singleton
-    fun provideDatabaseConnector(): DatabaseConnector {
-        return DatabaseConnectorImpl()
+    fun provideDatabaseConnector(switching: SwitchingDatabaseConnector): DatabaseConnector {
+        return switching
     }
 
     @Provides
@@ -34,8 +37,9 @@ object RepositoryModule {
     @Provides
     @Singleton
     fun provideSyncRepository(
-        databaseConnector: DatabaseConnector
+        databaseConnector: DatabaseConnector,
+        @ApplicationContext context: Context
     ): SyncRepository {
-        return SyncRepository(databaseConnector)
+        return SyncRepository(databaseConnector, context)
     }
 }

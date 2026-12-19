@@ -3,6 +3,8 @@ package com.example.scanner.ui.view.settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -13,11 +15,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.example.scanner.data.source.ConnectionConfig
+import com.example.scanner.data.source.ConnectionMode
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -40,6 +50,7 @@ fun SettingsScreen(
 ) {
     val lastSyncTimestamp by viewModel.lastSyncTimestamp.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val connectionConfig by viewModel.connectionConfig.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel.uiEvent) {
@@ -97,6 +108,12 @@ fun SettingsScreen(
                     lastSyncTimestamp = lastSyncTimestamp,
                     isLoading = isLoading,
                     onUpdateMasterData = { viewModel.onClearCacheClicked() }
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                ConnectionCard(
+                    config = connectionConfig,
+                    isLoading = isLoading,
+                    onSave = viewModel::onSaveConnection
                 )
             }
             
@@ -192,6 +209,95 @@ private fun MasterDataCard(lastSyncTimestamp: Long, isLoading: Boolean, onUpdate
                 }
             }
         }
+    }
+}
+
+/**
+ * Choose between the legacy direct database connection and the ERP API.
+ * Saving also reloads the master data - that doubles as the connection test.
+ */
+@Composable
+private fun ConnectionCard(
+    config: ConnectionConfig,
+    isLoading: Boolean,
+    onSave: (ConnectionConfig) -> Unit
+) {
+    var mode by remember(config) { mutableStateOf(config.mode) }
+    var url by remember(config) { mutableStateOf(config.apiBaseUrl) }
+    var deviceKey by remember(config) { mutableStateOf(config.deviceKey) }
+    var showKey by remember { mutableStateOf(false) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = "Verbindung zum ERP", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Direkt-Datenbank ist der bisherige Weg. Für das Online-ERP „ERP-API“ wählen " +
+                    "und den Geräteschlüssel aus dem ERP eintragen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ConnectionModeOption("Direkt-Datenbank", mode == ConnectionMode.DIRECT_DB) {
+                mode = ConnectionMode.DIRECT_DB
+            }
+            ConnectionModeOption("ERP-API", mode == ConnectionMode.API) {
+                mode = ConnectionMode.API
+            }
+
+            if (mode == ConnectionMode.API) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Server-Adresse") },
+                    placeholder = { Text("https://erp.example.de") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = deviceKey,
+                    onValueChange = { deviceKey = it },
+                    label = { Text("Geräteschlüssel") },
+                    placeholder = { Text("scn_…") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showKey = !showKey }) {
+                            Text(if (showKey) "Verbergen" else "Zeigen")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = { onSave(ConnectionConfig(mode, url, deviceKey)) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isLoading
+            ) {
+                Text("Speichern und testen")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionModeOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+            .padding(vertical = 4.dp)
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
