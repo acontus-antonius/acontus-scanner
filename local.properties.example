@@ -1,0 +1,13 @@
+# Vorlage: nach local.properties kopieren (oder dort ergaenzen) und ausfuellen.
+# local.properties steht in .gitignore und kommt nie ins Repo.
+# Backslashes muessen doppelt geschrieben werden (\).
+
+sdk.dir=C\:\Users\<name>\AppData\Local\Android\Sdk
+
+# Datenbank-Zugang fuer den Direkt-Datenbank-Weg
+db.debug.url=jdbc:jtds:sqlserver://<server>:1433/<datenbank>;ssl=require
+db.debug.user=
+db.debug.password=
+db.release.url=jdbc:jtds:sqlserver://<server>/<datenbank>
+db.release.user=
+db.release.password=

@@ -1,9 +1,25 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 
     id("com.google.dagger.hilt.android")   // applied here (no version)
     id("com.google.devtools.ksp")          // applied here (no version)
+}
+
+// Database credentials for the direct-DB path live in local.properties (git-ignored),
+// see local.properties.example. A missing key builds with an empty value and a warning.
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun localProperty(key: String): String {
+    val value = localProperties.getProperty(key).orEmpty()
+    if (value.isEmpty()) logger.warn("local.properties: '$key' fehlt - siehe local.properties.example")
+    val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+    return "\"$escaped\""
 }
 
 android {
@@ -24,9 +40,9 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "DB_URL", "\"jdbc:jtds:sqlserver://192.168.2.3:1433/Daten_Hemme_Schmargendorf_251221;ssl=require\"")
-            buildConfigField("String", "DB_USER", "\"daten_user\"")
-            buildConfigField("String", "DB_PASSWORD", "\"\$Axyzwert123\"")
+            buildConfigField("String", "DB_URL", localProperty("db.debug.url"))
+            buildConfigField("String", "DB_USER", localProperty("db.debug.user"))
+            buildConfigField("String", "DB_PASSWORD", localProperty("db.debug.password"))
         }
         release {
             // Enables code-related app optimization.
@@ -38,9 +54,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            buildConfigField("String", "DB_URL", "\"jdbc:jtds:sqlserver://10.1.130.223/Daten_Hemme\"")
-            buildConfigField("String", "DB_USER", "\"sa\"")
-            buildConfigField("String", "DB_PASSWORD", $$"\"$Jxyzwert123\"")
+            buildConfigField("String", "DB_URL", localProperty("db.release.url"))
+            buildConfigField("String", "DB_USER", localProperty("db.release.user"))
+            buildConfigField("String", "DB_PASSWORD", localProperty("db.release.password"))
         }
     }
 
